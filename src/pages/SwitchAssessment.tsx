@@ -3,6 +3,8 @@ import { motion } from "framer-motion";
 import Layout from "@/components/Layout";
 import SEOHead from "@/components/SEOHead";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { submitLead, LEAD_ERROR_MESSAGE } from "@/lib/submitLead";
 import {
   generateAllServicesSchemas,
   generateBreadcrumbSchema,
@@ -55,56 +57,6 @@ const stepTitles = [
   "Your contact info",
 ];
 
-/* ─── Lead storage ──────────────────────────────────────────── */
-export interface SwitchLead {
-  id: number;
-  submittedAt: string;
-  systemType: string;
-  currentCompany: string;
-  monthlyBill: string;
-  inContract: string;
-  contractTimeLeft: string;
-  interests: string[];
-  name: string;
-  phone: string;
-  email: string;
-  address: string;
-  systemTypeOther?: string;
-  hasEquipmentProblems?: string;
-  hasSensorProblems?: string;
-  bypassingZones?: string;
-  bypassedZoneDetails?: string;
-  canSetAlarm?: string;
-  missingEquipment?: string;
-  billingFrequency?: string;
-  signedRecently?: string;
-  signedRecentlyDetails?: string;
-  whatToFix?: string;
-  whatToAdd?: string;
-  situation?: string;
-}
-
-export function loadSwitchLeads(): SwitchLead[] {
-  try {
-    return JSON.parse(localStorage.getItem("tts_switch_leads") || "[]");
-  } catch { return []; }
-}
-
-export function deleteSwitchLead(id: number) {
-  try {
-    const existing = loadSwitchLeads().filter(l => l.id !== id);
-    localStorage.setItem("tts_switch_leads", JSON.stringify(existing));
-  } catch { /* ignore */ }
-}
-
-function saveSwitchLead(lead: Omit<SwitchLead, "id">) {
-  try {
-    const existing = loadSwitchLeads();
-    existing.unshift({ ...lead, id: Date.now() });
-    localStorage.setItem("tts_switch_leads", JSON.stringify(existing));
-  } catch { /* ignore */ }
-}
-
 /* ─── Main Component ────────────────────────────────────────── */
 const SwitchAssessment = () => {
   const [step, setStep] = useState(0);
@@ -140,31 +92,27 @@ const SwitchAssessment = () => {
   const next = () => { if (canProceed() && step < 2) setStep(s => s + 1); };
   const back = () => { if (step > 0) setStep(s => s - 1); };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    saveSwitchLead({
-      submittedAt: new Date().toISOString(),
-      systemType: systemType === "Other" && systemTypeOther ? systemTypeOther : systemType,
-      currentCompany,
-      monthlyBill,
-      inContract,
-      contractTimeLeft,
-      interests,
-      name, phone, email, address,
+    if (sending) return;
+    setSending(true);
+    const ok = await submitLead("switch-assessment", {
+      name, phone, email,
+      address: address || "",
+      systemType: (systemType === "Other" && systemTypeOther ? systemTypeOther : systemType) || "",
+      currentCompany: currentCompany || "",
+      monthlyBill: monthlyBill || "",
+      inContract: inContract || "",
+      contractTimeLeft: contractTimeLeft || "",
+      interests: interests.join(", "),
     });
-    fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        "form-name": "switch-assessment",
-        "bot-field": "",
-        name, phone, email,
-        address: address || "",
-        systemType: systemType || "",
-        currentCompany: currentCompany || "",
-        interests: interests.join(", "),
-      }).toString(),
-    }).catch(() => {});
+    setSending(false);
+    if (!ok) {
+      toast.error(LEAD_ERROR_MESSAGE);
+      return;
+    }
     setSubmitted(true);
   };
 

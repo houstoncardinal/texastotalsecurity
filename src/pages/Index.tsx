@@ -390,6 +390,7 @@ const Index = () => {
                 <motion.div whileHover={{ scale: 1.03, y: -2 }} whileTap={{ scale: 0.97 }}>
                   <button
                     onClick={() => setIsFormModalOpen(true)}
+                    data-track-cta="Hero: Schedule Free Onsite Analysis"
                     className="inline-flex items-center justify-center gap-2 font-bold px-4 py-3.5 text-white text-[12px] sm:text-[13px] sm:py-4 rounded-xl whitespace-nowrap w-full sm:w-auto sm:px-6 sm:text-sm cursor-pointer"
                     style={{ 
                       background: "linear-gradient(135deg, hsl(0 85% 48%), hsl(0 90% 38%))", 

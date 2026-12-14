@@ -19,6 +19,19 @@ export interface FAQItem {
 }
 
 const BASE_URL = "https://www.texastotalsecurity.com";
+
+/**
+ * Real Google Business Profile rating — the ONLY source for review counts in
+ * schema markup. Update `count` and `asOf` from the live Google listing when
+ * new reviews come in. Never inflate: Google can issue a manual action for
+ * misleading review markup.
+ */
+export const GOOGLE_REVIEWS = {
+  rating: "5.0",
+  count: 26,
+  asOf: "2026-12-11",
+} as const;
+
 const COMPANY = {
   name: "Texas Total Security",
   phone: "(713) 387-9937",
@@ -552,10 +565,11 @@ export function generateLocalBusinessSchema(city?: string) {
     },
     "aggregateRating": {
       "@type": "AggregateRating",
-      "ratingValue": "5.0",
-      "reviewCount": "247",
+      "ratingValue": GOOGLE_REVIEWS.rating,
+      "reviewCount": String(GOOGLE_REVIEWS.count),
       "bestRating": "5"
     },
+    // Verbatim Google reviews (see src/pages/Reviews.tsx) — never invent reviewers.
     "review": [
       {
         "@type": "Review",
@@ -566,9 +580,9 @@ export function generateLocalBusinessSchema(city?: string) {
         },
         "author": {
           "@type": "Person",
-          "name": "Michael R."
+          "name": "Jin Yang"
         },
-        "reviewBody": "Texas Total Security installed our complete home security system. Professional installation, great equipment, and the professional monitoring gives us real peace of mind."
+        "reviewBody": "Very happy with Texas Total Security! We switched our alarm company to Texas Total Security from ADT. Love that they are a local Houston alarm company. There communication and customer service is awesome. Highly recommend!!!"
       },
       {
         "@type": "Review",
@@ -579,9 +593,9 @@ export function generateLocalBusinessSchema(city?: string) {
         },
         "author": {
           "@type": "Person",
-          "name": "Jennifer T."
+          "name": "Jason Hammond"
         },
-        "reviewBody": "They took over our existing alarm system from ADT and it was seamless. Better monitoring, better service, and no new equipment costs."
+        "reviewBody": "FANTASTIC experience and very professional and caring company. I felt very comfortable from start to finish. Honest and knowledgeable staff. The person I dealt with was most Tim Townsend and the experience was very satisfactory."
       }
     ],
     "openingHours": ["Mo-Fr 08:00-18:00", "Sa 08:00-14:00"],
@@ -716,7 +730,7 @@ export function generateReviewSchema(reviews: { author: string; text: string; ra
     "aggregateRating": {
       "@type": "AggregateRating",
       "ratingValue": "5.0",
-      "reviewCount": String(reviews.length > 0 ? reviews.length : 247),
+      "reviewCount": String(reviews.length > 0 ? reviews.length : GOOGLE_REVIEWS.count),
       "bestRating": "5"
     },
     "review": reviews.map(r => ({
@@ -890,8 +904,8 @@ export function generateProductSchema(name: string, description: string, price?:
     },
     "aggregateRating": {
       "@type": "AggregateRating",
-      "ratingValue": "5.0",
-      "reviewCount": "247",
+      "ratingValue": GOOGLE_REVIEWS.rating,
+      "reviewCount": String(GOOGLE_REVIEWS.count),
       "bestRating": "5"
     }
   };

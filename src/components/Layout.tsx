@@ -3,7 +3,6 @@ import { useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Header from "./Header";
 import Footer from "./Footer";
-import ContactWidget from "./ContactWidget";
 
 const pageVariants = {
   initial: { opacity: 0, y: 6 },
@@ -31,7 +30,6 @@ const Layout = ({ children }: { children: ReactNode }) => {
         </motion.main>
       </AnimatePresence>
       <Footer />
-      <ContactWidget />
     </div>
   );
 };

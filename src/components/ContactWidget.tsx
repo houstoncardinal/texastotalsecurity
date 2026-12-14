@@ -86,6 +86,7 @@ const ContactWidget = () => {
                   </button>
                   <a
                     href="tel:7133879937"
+                    data-call-location="contact_widget"
                     className="flex items-center gap-3 border border-white/10 bg-white/[0.045] px-3.5 py-2.5 transition-colors hover:border-red-500/35 hover:bg-red-600/10"
                   >
                     <Phone className="h-4 w-4 text-red-400" />

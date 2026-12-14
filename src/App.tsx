@@ -5,7 +5,6 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { lazy, Suspense } from "react";
-import { ChatProvider } from "./context/ChatContext";
 
 import Index from "./pages/Index";
 
@@ -61,7 +60,6 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <ChatProvider>
         <BrowserRouter>
           <ScrollToTop />
           <Suspense fallback={<Loading />}>
@@ -114,7 +112,6 @@ const App = () => (
             </Routes>
           </Suspense>
         </BrowserRouter>
-      </ChatProvider>
     </TooltipProvider>
   </QueryClientProvider>
 );

@@ -5,6 +5,7 @@ import {
   Camera, Home, Building2, Users, Radio,
   ArrowRight, CheckCircle2, MapPin, Star,
 } from "lucide-react";
+import { PHONE_DISPLAY, PHONE_HREF } from "@/lib/analytics";
 
 const mainServices = [
   { name: "Alarm Systems & Takeovers", href: "/alarm-systems",        icon: Shield,    desc: "Switch providers & keep your equipment" },
@@ -85,21 +86,21 @@ const Header = () => {
           scrolled ? "header-scrolled" : "header-default"
         }`}
       >
-        <div className="max-w-7xl mx-auto flex items-center justify-between px-4 sm:px-6 lg:px-8 py-3.5 lg:py-5">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 px-3 min-[400px]:px-4 sm:px-6 lg:px-8 py-3.5 lg:py-5">
 
-          {/* Logo */}
-          <Link to="/" className="flex min-w-0 items-center gap-2 sm:gap-3 group shrink-0">
+          {/* Logo — may shrink on small phones so the Call button and menu always fit */}
+          <Link to="/" className="flex min-w-0 shrink items-center gap-2 sm:gap-3 group lg:shrink-0">
             <img
               src="/logo.png"
               alt="Texas Total Security"
-              className="w-12 h-12 sm:w-20 sm:h-20 object-contain transition-transform duration-300 group-hover:scale-105"
+              className="w-10 h-10 min-[400px]:w-12 min-[400px]:h-12 sm:w-20 sm:h-20 shrink-0 object-contain transition-transform duration-300 group-hover:scale-105"
             />
             <div className="min-w-0 leading-tight">
-              <span className="font-display font-bold text-gray-900 block tracking-tight leading-none" style={{ fontSize: "clamp(1rem, 4.6vw, 1.6rem)" }}>
+              <span className="font-display font-bold text-gray-900 block tracking-tight leading-none" style={{ fontSize: "clamp(0.95rem, 4.3vw, 1.6rem)" }}>
                 Texas Total Security
               </span>
               <span
-                className="hidden min-[360px]:block text-[10px] uppercase font-semibold mt-[3px] w-full"
+                className="hidden sm:block text-[10px] uppercase font-semibold mt-[3px] w-full"
                 style={{ color: "hsl(0 0% 8%)", letterSpacing: "0.18em" }}
               >
                 "For All Your Security Needs"
@@ -282,6 +283,7 @@ const Header = () => {
                   <div className="flex items-center gap-6">
                     <a
                       href="tel:7133879937"
+                      data-call-location="services_menu"
                       className="flex items-center gap-2 text-[13px] font-semibold text-gray-700 hover:text-accent transition-colors"
                     >
                       <Phone className="w-3.5 h-3.5" />
@@ -330,6 +332,7 @@ const Header = () => {
           <div className="hidden lg:flex items-center gap-3 shrink-0">
             <a
               href="tel:7133879937"
+              data-call-location="desktop_header"
               className="flex items-center gap-2 text-[13.5px] font-bold text-gray-700 hover:text-gray-900 transition-colors duration-150"
             >
               <Phone className="w-3.5 h-3.5" style={{ color: "hsl(var(--accent))" }} />
@@ -345,18 +348,32 @@ const Header = () => {
             </Link>
           </div>
 
-          {/* Mobile toggle */}
-          <button
-            className="relative z-[100002] lg:hidden p-2.5 rounded-xl hover:bg-gray-100 transition-colors duration-200"
-            onClick={() => setMobileOpen(!mobileOpen)}
-            aria-label="Toggle navigation menu"
-            aria-expanded={mobileOpen}
-          >
-            {mobileOpen
-              ? <X    className="w-5 h-5 text-gray-700" />
-              : <Menu className="w-5 h-5 text-gray-700" />
-            }
-          </button>
+          {/* Mobile: tap-to-call + menu toggle. Header is sticky, so Call stays
+              on screen while scrolling. Clicks are tracked by installCallTracking(). */}
+          <div className="flex lg:hidden items-center gap-1 shrink-0">
+            {/* Phones: icon only (same 40×40 box as the menu button). 640px+: icon with the number beside it. */}
+            <a
+              href={PHONE_HREF}
+              data-call-location="mobile_header"
+              aria-label={`Call Texas Total Security at ${PHONE_DISPLAY}`}
+              title={`Call ${PHONE_DISPLAY}`}
+              className="inline-flex h-10 min-w-10 items-center justify-center gap-2 rounded-xl p-2.5 text-gray-900 hover:bg-gray-100 active:bg-gray-100 transition-colors duration-200"
+            >
+              <Phone className="w-5 h-5 shrink-0" strokeWidth={1.75} />
+              <span className="hidden sm:inline text-[13.5px] font-semibold tracking-tight whitespace-nowrap">{PHONE_DISPLAY}</span>
+            </a>
+            <button
+              className="relative z-[100002] p-2.5 rounded-xl hover:bg-gray-100 transition-colors duration-200"
+              onClick={() => setMobileOpen(!mobileOpen)}
+              aria-label="Toggle navigation menu"
+              aria-expanded={mobileOpen}
+            >
+              {mobileOpen
+                ? <X    className="w-5 h-5 text-gray-700" />
+                : <Menu className="w-5 h-5 text-gray-700" />
+              }
+            </button>
+          </div>
         </div>
 
         {/* ── Mobile Menu ──────────────────────────────────── */}
@@ -372,6 +389,13 @@ const Header = () => {
             <div className="mb-5 border-b border-gray-100 pb-4">
               <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-gray-400">Menu</p>
               <p className="mt-1 text-sm font-semibold text-gray-950">Texas Total Security</p>
+              <a
+                href={PHONE_HREF}
+                data-call-location="mobile_menu"
+                className="mt-2 inline-flex items-center gap-2 py-1 text-sm font-bold text-accent"
+              >
+                <Phone className="w-4 h-4" /> Call {PHONE_DISPLAY}
+              </a>
             </div>
 
             <div className="mb-3">
@@ -434,19 +458,13 @@ const Header = () => {
             </div>
 
             {/* CTA */}
-            <div className="mt-auto pt-4 border-t border-gray-100 space-y-3">
+            <div className="mt-auto pt-4 border-t border-gray-100">
               <Link
                 to="/free-analysis"
                 className="block btn-primary-gradient text-center text-sm py-3.5 font-semibold"
               >
                 Free Onsite Security Analysis
               </Link>
-              <a
-                href="tel:7133879937"
-                className="flex items-center justify-center gap-2 py-3 text-sm font-bold text-accent"
-              >
-                <Phone className="w-4 h-4" /> Call (713) 387-9937
-              </a>
             </div>
           </div>
         </div>

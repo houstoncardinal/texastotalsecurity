@@ -7,7 +7,8 @@ import {
   MapPin, Clock, AlertCircle, Check, ChevronDown, Loader2,
   Camera, Home, Building2, Users, Wifi, Wrench, Sparkles, ArrowRight, ArrowLeft, Star
 } from "lucide-react";
-import { saveWebsiteLead } from "@/lib/leadSubmissions";
+import { submitLead, LEAD_ERROR_MESSAGE } from "@/lib/submitLead";
+import { toast } from "sonner";
 
 interface LeadFormProps {
   title?: string;
@@ -181,31 +182,6 @@ const LeadForm = ({
     setIsSubmitting(true);
 
     const pageRef = referringPage ?? (typeof window !== "undefined" ? window.location.href : "");
-    saveWebsiteLead({
-      sourcePage: pageRef,
-      mode: "quick",
-      firstName: formData.firstName,
-      lastName: formData.lastName,
-      name: `${formData.firstName} ${formData.lastName}`.trim(),
-      email: formData.email,
-      phone: formData.phone,
-      address: formData.address,
-      city: formData.city,
-      state: formData.state,
-      zip: formData.zip,
-      serviceType: formData.serviceType,
-      propertyType: formData.propertyType,
-      currentSystem: formData.currentSystem,
-      timeline: formData.timeline,
-      notes: formData.notes,
-      agreeToContact: formData.agreeToContact,
-      subscribeNewsletter: formData.subscribeNewsletter,
-      areaName,
-      areaSlug,
-      areaZip,
-      formContext,
-      formTitle: title,
-    });
 
     const body = new URLSearchParams({
       "form-name": "lead-form",
@@ -235,19 +211,12 @@ const LeadForm = ({
       subscribeNewsletter: formData.subscribeNewsletter ? "yes" : "no",
     });
 
-    if (!import.meta.env.DEV) {
-      try {
-        await fetch("/", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: body.toString(),
-        });
-      } catch (_) {
-        // Submission failed silently — still show success to user
-      }
-    }
-
+    const ok = await submitLead("lead-form", body);
     setIsSubmitting(false);
+    if (!ok) {
+      toast.error(LEAD_ERROR_MESSAGE);
+      return;
+    }
     setSubmitted(true);
   };
 
@@ -256,32 +225,6 @@ const LeadForm = ({
     setIsSubmitting(true);
 
     const pageRef = referringPage ?? (typeof window !== "undefined" ? window.location.href : "");
-    saveWebsiteLead({
-      sourcePage: pageRef,
-      mode: "guided",
-      firstName: formData.firstName,
-      lastName: formData.lastName,
-      name: `${formData.firstName} ${formData.lastName}`.trim(),
-      email: formData.email,
-      phone: formData.phone,
-      address: formData.address,
-      city: formData.city,
-      state: formData.state,
-      zip: formData.zip,
-      serviceType: formData.serviceType || defaultServiceType || "alarm",
-      propertyType: formData.propertyType,
-      currentSystem: formData.currentSystem,
-      timeline: formData.timeline || guidedAnswers.bestTime,
-      notes: formData.notes,
-      agreeToContact: formData.agreeToContact,
-      subscribeNewsletter: formData.subscribeNewsletter,
-      guidedAnswers,
-      areaName,
-      areaSlug,
-      areaZip,
-      formContext,
-      formTitle: title,
-    });
 
     const body = new URLSearchParams({
       "form-name": "lead-form",
@@ -309,19 +252,12 @@ const LeadForm = ({
       subscribeNewsletter: formData.subscribeNewsletter ? "yes" : "no",
     });
 
-    if (!import.meta.env.DEV) {
-      try {
-        await fetch("/", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: body.toString(),
-        });
-      } catch (_) {
-        // Submission failed silently — still show success to user
-      }
-    }
-
+    const ok = await submitLead("lead-form", body);
     setIsSubmitting(false);
+    if (!ok) {
+      toast.error(LEAD_ERROR_MESSAGE);
+      return;
+    }
     setGuidedOpen(false);
     setSubmitted(true);
   };

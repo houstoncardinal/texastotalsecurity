@@ -237,7 +237,7 @@ No. Month-to-month monitoring is available with no cancellation fees.
 
 ## Social Proof
 
-- 5.0 rating with 247+ reviews
+- 5.0 rating on Google (26 reviews as of December 2026 — do not state a higher number)
 - BBB Accredited
 - Facebook, LinkedIn, Instagram, Yelp, Angi profiles
 - Texas Security Association member

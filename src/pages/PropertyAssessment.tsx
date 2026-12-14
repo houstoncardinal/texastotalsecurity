@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import Layout from "@/components/Layout";
 import SEOHead from "@/components/SEOHead";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { submitLead, LEAD_ERROR_MESSAGE } from "@/lib/submitLead";
 import {
   CheckCircle2, ArrowRight, ArrowLeft, Phone,
   Building2, Shield, Camera, Radio, MapPin,
@@ -11,47 +13,6 @@ import {
 const easeExpo = [0.16, 1, 0.3, 1] as const;
 
 const STEP_LABELS = ["Your Property", "Current Security", "Your Goals", "Contact"];
-
-/* ─── Lead storage ──────────────────────────────────────────── */
-export interface AssessmentLead {
-  id: number;
-  submittedAt: string;
-  propertyType: string;
-  unitCount: string;
-  buildingCount: string;
-  propertySize: string;
-  hasCameras: string;
-  hasAlarm: string;
-  cameraCount: string;
-  primaryConcern: string;
-  services: string[];
-  additionalNotes: string;
-  name: string;
-  phone: string;
-  email: string;
-  address: string;
-}
-
-export function loadAssessmentLeads(): AssessmentLead[] {
-  try {
-    return JSON.parse(localStorage.getItem("tts_assessment_leads") || "[]");
-  } catch { return []; }
-}
-
-export function deleteAssessmentLead(id: number) {
-  try {
-    const existing = loadAssessmentLeads().filter(l => l.id !== id);
-    localStorage.setItem("tts_assessment_leads", JSON.stringify(existing));
-  } catch { /* ignore */ }
-}
-
-function saveAssessmentLead(lead: Omit<AssessmentLead, "id">) {
-  try {
-    const existing = loadAssessmentLeads();
-    existing.unshift({ ...lead, id: Date.now() });
-    localStorage.setItem("tts_assessment_leads", JSON.stringify(existing));
-  } catch { /* ignore */ }
-}
 
 /* ─── ProgressBar ───────────────────────────────────────────── */
 function ProgressBar({ step }: { step: number }) {
@@ -132,21 +93,13 @@ const PropertyAssessment = () => {
   const next = () => { if (canProceed() && step < 3) setStep(s => s + 1); };
   const back = () => { if (step > 0) setStep(s => s - 1); };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    saveAssessmentLead({
-      submittedAt: new Date().toISOString(),
-      propertyType, unitCount, buildingCount, propertySize,
-      hasCameras, hasAlarm, cameraCount, primaryConcern,
-      services, additionalNotes,
-      name: contact.name, phone: contact.phone, email: contact.email, address: contact.address,
-    });
-    fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        "form-name": "property-assessment",
-        "bot-field": "",
+    if (sending) return;
+    setSending(true);
+    const ok = await submitLead("property-assessment", {
         name: contact.name,
         phone: contact.phone,
         email: contact.email,
@@ -161,8 +114,12 @@ const PropertyAssessment = () => {
         primaryConcern: primaryConcern || "",
         services: services.join(", "),
         additionalNotes: additionalNotes || "",
-      }).toString(),
-    }).catch(() => {});
+    });
+    setSending(false);
+    if (!ok) {
+      toast.error(LEAD_ERROR_MESSAGE);
+      return;
+    }
     setSubmitted(true);
   };
 

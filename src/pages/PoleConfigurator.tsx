@@ -5,6 +5,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import Layout from "@/components/Layout";
 import SEOHead from "@/components/SEOHead";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { submitLead, LEAD_ERROR_MESSAGE } from "@/lib/submitLead";
 import {
   ArrowRight, Phone, CheckCircle2, Camera, Sun, Ruler,
   ChevronLeft, ChevronRight, RotateCcw, Zap, Shield,
@@ -12,37 +14,6 @@ import {
   ClipboardList, Check, AlertTriangle,
 } from "lucide-react";
 import * as THREE from "three";
-
-// ─── Quote Storage ────────────────────────────────────────────────────────────
-
-export interface PoleQuote {
-  id: string;
-  name: string;
-  company: string;
-  email: string;
-  phone: string;
-  propertyAddress: string;
-  propertyType: string;
-  notes: string;
-  config: PoleConfig;
-  estimatedTotal: number;
-  submittedAt: number;
-  status: "new" | "contacted" | "quoted" | "won" | "lost";
-}
-
-const QUOTES_KEY = "tts_pole_quotes";
-
-export function loadPoleQuotes(): PoleQuote[] {
-  try {
-    const raw = localStorage.getItem(QUOTES_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch { return []; }
-}
-
-function savePoleQuote(quote: PoleQuote) {
-  const existing = loadPoleQuotes();
-  localStorage.setItem(QUOTES_KEY, JSON.stringify([quote, ...existing]));
-}
 
 // ─── Configuration Options ────────────────────────────────────────────────────
 
@@ -1357,23 +1328,13 @@ function QuoteForm({ config, estimatedTotal, onClose }: {
     propertyAddress: "", propertyType: PROPERTY_TYPES[0], notes: "",
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const quote: PoleQuote = {
-      id: `pq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      ...form,
-      config,
-      estimatedTotal,
-      submittedAt: Date.now(),
-      status: "new",
-    };
-    savePoleQuote(quote);
-    fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        "form-name": "pole-configurator",
-        "bot-field": "",
+    if (sending) return;
+    setSending(true);
+    const ok = await submitLead("pole-configurator", {
         name: form.name,
         company: form.company || "",
         email: form.email,
@@ -1383,8 +1344,12 @@ function QuoteForm({ config, estimatedTotal, onClose }: {
         notes: form.notes || "",
         estimatedTotal: `$${estimatedTotal.toLocaleString()}`,
         configuration: JSON.stringify(config),
-      }).toString(),
-    }).catch(() => {});
+    });
+    setSending(false);
+    if (!ok) {
+      toast.error(LEAD_ERROR_MESSAGE);
+      return;
+    }
     setSubmitted(true);
   };
 

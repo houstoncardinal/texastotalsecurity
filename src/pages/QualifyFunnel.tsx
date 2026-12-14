@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import Layout from "@/components/Layout";
 import SEOHead from "@/components/SEOHead";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { submitLead, LEAD_ERROR_MESSAGE } from "@/lib/submitLead";
 import {
   Home, Building2, Briefcase, Users, Camera, Bell, Radio, Car,
   RefreshCw, ArrowRight, Phone, CheckCircle2, ArrowLeft,
@@ -10,36 +12,6 @@ import {
 } from "lucide-react";
 
 const easeExpo = [0.16, 1, 0.3, 1] as const;
-
-export type QualifyLead = {
-  id: number;
-  name: string;
-  phone: string;
-  email: string;
-  address: string;
-  role: string;
-  needs: string[];
-  timeline: string;
-  propertySize: string;
-  submittedAt: string;
-  source: string;
-  status: string;
-  service: string;
-  value: string;
-  date: string;
-};
-
-export function loadQualifyLeads(): QualifyLead[] {
-  try {
-    return JSON.parse(localStorage.getItem("tts_qualify_leads") || "[]");
-  } catch { return []; }
-}
-
-function saveQualifyLead(lead: Omit<QualifyLead, "id">) {
-  const existing = loadQualifyLeads();
-  existing.unshift({ ...lead, id: Date.now() });
-  localStorage.setItem("tts_qualify_leads", JSON.stringify(existing));
-}
 
 const ROLES = [
   { label: "Homeowner", value: "homeowner", icon: Home, desc: "Home, condo, or townhome" },
@@ -161,29 +133,22 @@ const QualifyFunnel = () => {
   const next = () => { if (canProceed() && step < 3) setStep(s => s + 1); };
   const back = () => { if (step > 0) setStep(s => s - 1); };
 
-  const handleSubmit = (e: FormEvent) => {
+  const [sending, setSending] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!canProceed()) return;
-
-    const now = new Date();
-    const dateStr = now.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    saveQualifyLead({
-      name: contact.name, phone: contact.phone, email: contact.email, address: contact.address,
-      role, needs, timeline, propertySize,
-      submittedAt: now.toISOString(), source: "Pre-Qualify Funnel", status: "new",
-      service: needs.join(", "), value: "TBD", date: dateStr,
+    if (!canProceed() || sending) return;
+    setSending(true);
+    const ok = await submitLead("prequalify-funnel", {
+      name: contact.name, phone: contact.phone, email: contact.email,
+      address: contact.address || "", role, needs: needs.join(", "),
+      timeline, propertySize: propertySize || "",
     });
-
-    fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        "form-name": "prequalify-funnel", "bot-field": "",
-        name: contact.name, phone: contact.phone, email: contact.email,
-        address: contact.address || "", role, needs: needs.join(", "),
-        timeline, propertySize: propertySize || "",
-      }).toString(),
-    }).catch(() => {});
+    setSending(false);
+    if (!ok) {
+      toast.error(LEAD_ERROR_MESSAGE);
+      return;
+    }
     setSubmitted(true);
   };
 

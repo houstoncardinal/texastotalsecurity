@@ -110,6 +110,16 @@
     overflow-x: hidden;
   }
 
+  /* `overflow-x: hidden` turns <body> into a scroll container, which silently
+     breaks `position: sticky` on the header (it scrolled away with the page).
+     `clip` prevents sideways scrolling the same way without breaking sticky.
+     Older browsers ignore this block and keep the `hidden` fallback above. */
+  @supports (overflow-x: clip) {
+    html, body {
+      overflow-x: clip;
+    }
+  }
+
   h1, h2, h3, h4, h5, h6 {
     font-family: 'Space Grotesk', system-ui, sans-serif;
     font-feature-settings: 'rlig' 1, 'calt' 1, 'ss01' 1;

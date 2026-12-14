@@ -3,6 +3,8 @@ import { motion } from "framer-motion";
 import Layout from "@/components/Layout";
 import SEOHead from "@/components/SEOHead";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { submitLead, LEAD_ERROR_MESSAGE } from "@/lib/submitLead";
 import {
   CheckCircle2, ArrowRight, Phone, Clock, Calendar, User,
 } from "lucide-react";
@@ -19,28 +21,21 @@ const RequestCallback = () => {
 
   const canSubmit = name && phone && email;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSubmit) return;
-
-    fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        "form-name": "callback-request",
-        "bot-field": "",
-        name, phone, email, company: company || "",
-        bestTime: bestTime || "",
-      }).toString(),
-    }).catch(() => {});
-
-    // Save to localStorage for admin view
-    try {
-      const existing = JSON.parse(localStorage.getItem("tts_callback_requests") || "[]");
-      existing.unshift({ id: Date.now(), name, phone, email, company, bestTime, submittedAt: new Date().toISOString() });
-      localStorage.setItem("tts_callback_requests", JSON.stringify(existing));
-    } catch { /* ignore */ }
-
+    if (!canSubmit || sending) return;
+    setSending(true);
+    const ok = await submitLead("callback-request", {
+      name, phone, email, company: company || "",
+      bestTime: bestTime || "",
+    });
+    setSending(false);
+    if (!ok) {
+      toast.error(LEAD_ERROR_MESSAGE);
+      return;
+    }
     setSubmitted(true);
   };
 
