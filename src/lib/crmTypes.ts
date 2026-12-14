@@ -40,15 +40,56 @@ export interface Lead {
   followUpOn: string;
   notes: LeadNote[];
   stageHistory: StageChange[];
+  attribution?: LeadAttribution;
 }
 
-export interface ActivitySummary {
+export interface LeadAttribution {
+  channel: string;
+  source: string;
+  campaign: string;
+  landingPage: string;
+  pages: string[];
+  firstChannel: string;
+  firstSource: string;
+  firstSeen: string;
+  visits: number;
+}
+
+/* ─── Built-in analytics (source of truth: netlify/lib/traffic.mts) ─── */
+
+export interface Ranked { label: string; count: number }
+
+export interface TrafficTotals {
+  visitors: number; newVisitors: number; sessions: number; pageviews: number;
+  engagedRate: number; avgSessionSec: number; pagesPerSession: number;
+  calls: number; forms: number; ctas: number; emails: number; directions: number;
+  conversionRate: number; callsAfterHours: number;
+}
+
+export interface TrafficSummary {
   days: number;
-  totals: Record<"call" | "email" | "directions" | "cta" | "form_submit", number>;
-  byDay: { day: string; call: number; form_submit: number; other: number }[];
-  topCallPages: { label: string; count: number }[];
-  callLocations: { label: string; count: number }[];
-  topCtas: { label: string; count: number }[];
-  formsByName: { label: string; count: number }[];
-  businessHours: { open: number; afterHours: number };
+  generatedAt: string;
+  trackingSince: string;
+  totals: TrafficTotals;
+  previous: TrafficTotals;
+  byDay: { day: string; visitors: number; sessions: number; pageviews: number; calls: number; forms: number }[];
+  channels: { label: string; sessions: number; engagedRate: number; calls: number; forms: number; ctas: number; convRate: number }[];
+  pages: { label: string; title: string; views: number; avgSec: number; avgScroll: number }[];
+  landing: { label: string; sessions: number; conv: number }[];
+  sources: Ranked[]; campaigns: Ranked[];
+  cities: Ranked[]; devices: Ranked[]; browsers: Ranked[]; os: Ranked[];
+  hours: number[]; callHours: number[];
+  callPages: Ranked[]; callLocations: Ranked[]; ctas: Ranked[]; forms: Ranked[];
+}
+
+export interface LiveItem { t: number; k: "pv" | "en" | "call" | "email" | "dir" | "cta" | "form"; p: string; l?: string; city?: string; ch?: string; nv?: boolean; who: string }
+
+export interface LiveData {
+  generatedAt: string;
+  activeNow: number;
+  last30: number;
+  pages: Ranked[];
+  cities: Ranked[];
+  channels: Ranked[];
+  feed: LiveItem[];
 }

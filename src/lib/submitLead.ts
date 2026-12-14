@@ -3,7 +3,7 @@
 //  2. Also posts to Netlify Forms — backup + existing email notifications.
 // Resolves true if either one succeeded, so the visitor only sees an error
 // when the request truly failed.
-import { PHONE_DISPLAY } from "./analytics";
+import { PHONE_DISPLAY, getVisitInfo } from "./analytics";
 
 export const LEAD_ERROR_MESSAGE =
   `Sorry, your request didn't go through. Please try again or call us at ${PHONE_DISPLAY}.`;
@@ -33,6 +33,7 @@ export async function submitLead(
       fields: data,
       page: window.location.pathname,
       referrer: document.referrer,
+      visit: getVisitInfo(), // how they found the site + pages viewed (built-in analytics)
     }),
   }).then(r => r.ok).catch(() => false);
 

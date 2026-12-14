@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
 import {
-  appendEvent, applyPatch, clearFailedLogins, listLeads, lockRemaining, normalizeSubmission,
-  recordFailedLogin, sanitizeEvent, signToken, summarizeActivity, verifyToken, leadKey,
+  applyPatch, clearFailedLogins, listLeads, lockRemaining, normalizeSubmission,
+  recordFailedLogin, signToken, verifyToken, leadKey,
   sha256Hex, normalizeSetupKey, isValidSetupKey, isValidPin, createAuthConfig, checkPin, SETUP_KEY_HASH,
   type KV, type Lead,
 } from "../../netlify/lib/crm.mts";
@@ -116,38 +116,6 @@ describe("applyPatch", () => {
     expect(applyPatch(base, { name: "" }, later)).toEqual({ error: "Name can't be empty" });
     expect(applyPatch(base, { followUpOn: "next week" }, later)).toEqual({ error: "Invalid follow-up date" });
     expect(applyPatch(base, { estimatedValue: -5 }, later)).toEqual({ error: "Invalid estimated value" });
-  });
-});
-
-describe("events", () => {
-  it("only accepts known client click types", () => {
-    expect(sanitizeEvent({ type: "call", label: "7133879937", location: "mobile_header", path: "/" }, NOW)?.type).toBe("call");
-    expect(sanitizeEvent({ type: "form_submit" }, NOW)).toBeNull(); // server-only
-    expect(sanitizeEvent({ type: "purchase" }, NOW)).toBeNull();
-    expect(sanitizeEvent("nope", NOW)).toBeNull();
-  });
-
-  it("does not lose events written concurrently, and summarizes them", async () => {
-    const kv = memoryKV();
-    const ev = (type: "call" | "cta" | "form_submit", path: string, location = "header", label = "") =>
-      ({ at: NOW.toISOString(), type, path, location, label });
-
-    await Promise.all([
-      appendEvent(kv, ev("call", "/", "mobile_header")),
-      appendEvent(kv, ev("call", "/", "mobile_header")),
-      appendEvent(kv, ev("call", "/residential", "footer")),
-      appendEvent(kv, ev("cta", "/", "header", "Free Onsite Analysis")),
-      appendEvent(kv, ev("form_submit", "/contact", "lead-form", "Website Lead Form")),
-    ]);
-
-    const s = await summarizeActivity(kv, 7, NOW);
-    expect(s.totals).toMatchObject({ call: 3, cta: 1, form_submit: 1, email: 0 });
-    expect(s.byDay).toHaveLength(7);
-    expect(s.byDay[s.byDay.length - 1]).toMatchObject({ day: "2026-12-12", call: 3, form_submit: 1, other: 1 });
-    expect(s.topCallPages[0]).toEqual({ label: "/", count: 2 });
-    expect(s.callLocations[0]).toEqual({ label: "mobile_header", count: 2 });
-    expect(s.formsByName).toEqual([{ label: "Website Lead Form", count: 1 }]);
-    expect(s.businessHours).toEqual({ open: 3, afterHours: 0 });
   });
 });
 

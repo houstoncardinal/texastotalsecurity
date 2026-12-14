@@ -6,7 +6,8 @@
 //   POST ?action=create  { fields }         -> { lead }
 //   POST ?action=update  { id, patch }      -> { lead }
 //   POST ?action=delete  { id }             -> { ok }
-//   GET  ?action=stats&days=30              -> ActivitySummary
+//   GET  ?action=analytics&days=1|7|30|90   -> TrafficSummary (built-in analytics)
+//   GET  ?action=live                       -> LiveData (who is on the site now)
 //
 // Where the PIN comes from:
 //   1. Netlify env var ADMIN_PIN, if set (overrides everything), otherwise
@@ -15,10 +16,11 @@
 import {
   allowedOrigin, applyPatch, AUTH_CONFIG_KEY, checkPin, clearFailedLogins, createAuthConfig,
   isValidPin, isValidSetupKey, json, leadKey, listLeads, lockRemaining, normalizeSubmission,
-  recordFailedLogin, safeEqual, signToken, summarizeActivity, verifyToken,
+  recordFailedLogin, safeEqual, signToken, verifyToken,
   type AuthConfig, type Lead, type LeadPatch,
 } from "../lib/crm.mts";
 import { crmStore } from "../lib/store.mts";
+import { live, summarize } from "../lib/traffic.mts";
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -130,9 +132,14 @@ export default async (req: Request, context: { ip?: string }) => {
       return json(200, { ok: true });
     }
 
-    case "stats": {
-      const days = Math.min(Math.max(Number(new URL(req.url).searchParams.get("days")) || 30, 1), 90);
-      return json(200, await summarizeActivity(kv, days, new Date(nowMs)));
+    case "analytics": {
+      const n = Number(new URL(req.url).searchParams.get("days"));
+      const days = [1, 7, 30, 90].includes(n) ? n : 30;
+      return json(200, await summarize(kv, days, new Date(nowMs)));
+    }
+
+    case "live": {
+      return json(200, await live(kv, new Date(nowMs)));
     }
 
     default:

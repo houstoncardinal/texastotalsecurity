@@ -4,16 +4,22 @@
 // /.netlify/functions/admin — nothing here is demo data.
 //   Pipeline  drag leads between stages
 //   Leads     searchable list of every lead
-//   Activity  calls, form leads, and key button clicks from the website
+//   Analytics built-in tracking: live visitors, calls, form leads, quote
+//             clicks, traffic sources, pages, cities, devices
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
-  Activity, ArrowRight, CalendarClock, Clock, DollarSign, ExternalLink, Inbox, KanbanSquare,
-  List, Loader2, LogOut, Mail, MapPin, MessageSquare, Phone, Plus, RefreshCw, Search, Shield, Trash2,
+  Activity, ArrowRight, BarChart3, CalendarClock, Clock, Compass, DollarSign, ExternalLink, Eye, Inbox, KanbanSquare,
+  List, Loader2, LogOut, Mail, MapPin, MessageSquare, MousePointerClick, Phone, Plus, RefreshCw, Search,
+  Shield, Target, Timer, Trash2, Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { STAGES, STAGE_META, type ActivitySummary, type Lead, type Stage } from "@/lib/crmTypes";
+import {
+  STAGES, STAGE_META,
+  type LiveData, type LiveItem, type Lead, type Stage, type TrafficSummary,
+} from "@/lib/crmTypes";
+import { isTrackingDisabledOnThisDevice, setTrackingDisabledOnThisDevice } from "@/lib/analytics";
 
 /* ─── API ───────────────────────────────────────────────────────────── */
 
@@ -390,7 +396,7 @@ function LeadsView({ leads, onOpen, onMove }: { leads: Lead[]; onOpen: (id: stri
                 </td>
                 <td className="max-w-[240px] px-4 py-3">
                   <p className="truncate text-gray-700">{l.service || "—"}</p>
-                  <p className="text-xs text-gray-400">{l.formLabel}</p>
+                  <p className="text-xs text-gray-400">{l.formLabel}{l.attribution ? ` · via ${l.attribution.channel}` : ""}</p>
                 </td>
                 <td className="max-w-[220px] truncate px-4 py-3 text-gray-600">{locationText(l) || "—"}</td>
                 <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
@@ -538,6 +544,36 @@ function LeadDrawer({
               </span>
             ))}
           </div>
+
+          {/* How they found the site (built-in analytics) */}
+          {lead.attribution && (
+            <div className="rounded-lg border border-gray-200 px-3 py-3">
+              <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                <Compass className="h-3.5 w-3.5" /> How they found you
+              </p>
+              <p className="text-sm text-gray-900">
+                <span className="font-semibold">{lead.attribution.channel}</span>
+                {lead.attribution.source && lead.attribution.source !== "(direct)" && <> · {lead.attribution.source}</>}
+                {lead.attribution.campaign && <> · campaign “{lead.attribution.campaign}”</>}
+              </p>
+              <p className="mt-0.5 text-xs text-gray-500">
+                {lead.attribution.visits <= 1 ? "First visit to the site" : `Visit #${lead.attribution.visits}`}
+                {lead.attribution.visits > 1 && lead.attribution.firstSeen && (
+                  <> · first came {new Date(lead.attribution.firstSeen).toLocaleDateString("en-US", { month: "short", day: "numeric" })} via {lead.attribution.firstChannel}</>
+                )}
+              </p>
+              {lead.attribution.pages.length > 0 && (
+                <ol className="mt-2 flex flex-wrap items-center gap-1 text-xs">
+                  {lead.attribution.pages.map((pg, i) => (
+                    <li key={`${pg}-${i}`} className="flex items-center gap-1">
+                      {i > 0 && <ArrowRight className="h-3 w-3 text-gray-300" />}
+                      <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-700">{pg === "/" ? "Home" : pg}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
 
           {/* Scheduling & value */}
           <div className="grid gap-3 sm:grid-cols-3">
@@ -704,9 +740,45 @@ function AddLeadSheet({ open, onClose, onCreate }: { open: boolean; onClose: () 
   );
 }
 
-/* ─── Activity view ────────────────────────────────────────────────── */
+/* ─── Analytics (built-in) ─────────────────────────────────────────── */
 
-function RankList({ title, rows, empty }: { title: string; rows: { label: string; count: number }[]; empty: string }) {
+const fmtNum = (n: number) => Math.round(n).toLocaleString("en-US");
+const fmtPct = (n: number) => `${Math.round(n * 100)}%`;
+const fmtDuration = (s: number) => {
+  if (!s) return "0s";
+  const m = Math.floor(s / 60);
+  const sec = Math.round(s % 60);
+  return m ? `${m}m ${sec}s` : `${sec}s`;
+};
+const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const pageLabel = (p: string) => (p === "/" ? "/ (home page)" : p);
+const dayLabel = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const hourLabel = (h: number) => `${h % 12 || 12}${h < 12 ? "a" : "p"}`;
+
+function vsPrevious(cur: number, prev: number, days: number) {
+  const period = days === 1 ? "yesterday" : `previous ${days} days`;
+  if (prev <= 0) return cur > 0 ? `New vs ${period}` : `Same as ${period}`;
+  const c = Math.round(((cur - prev) / prev) * 100);
+  if (c === 0) return `Same as ${period}`;
+  return `${c > 0 ? "▲" : "▼"} ${Math.abs(c)}% vs ${period}`;
+}
+
+const CHANNEL_HINT: Record<string, string> = {
+  "Organic Search": "Google, Bing & others (unpaid)",
+  "Google Business Profile": "Your Google Maps / Business listing",
+  "Direct": "Typed the address, bookmark, or app",
+  "Referral": "Links on other websites",
+  "Social": "Facebook, Nextdoor, Instagram…",
+  "AI Assistants": "ChatGPT, Perplexity, Gemini…",
+  "Google Ads": "Paid Google ads",
+  "Microsoft Ads": "Paid Bing ads",
+  "Paid Ads": "Other paid ads (UTM tagged)",
+  "Email": "Email links",
+  "Other Campaigns": "Tagged links (UTM)",
+  "(unknown)": "Clicks recorded before visit tracking began",
+};
+
+function RankList({ title, rows, empty, format = fmtNum }: { title: string; rows: { label: string; count: number }[]; empty: string; format?: (n: number) => string }) {
   const max = Math.max(1, ...rows.map(r => r.count));
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4">
@@ -716,8 +788,8 @@ function RankList({ title, rows, empty }: { title: string; rows: { label: string
           {rows.map(r => (
             <li key={r.label}>
               <div className="flex justify-between gap-3 text-sm">
-                <span className="truncate text-gray-700">{r.label}</span>
-                <span className="font-semibold tabular-nums text-gray-900">{r.count}</span>
+                <span className="truncate text-gray-700" title={r.label}>{r.label}</span>
+                <span className="font-semibold tabular-nums text-gray-900">{format(r.count)}</span>
               </div>
               <div className="mt-1 h-1.5 rounded-full bg-gray-100">
                 <div className="h-1.5 rounded-full bg-gray-800" style={{ width: `${(r.count / max) * 100}%` }} />
@@ -730,105 +802,394 @@ function RankList({ title, rows, empty }: { title: string; rows: { label: string
   );
 }
 
-function DailyChart({ rows }: { rows: ActivitySummary["byDay"] }) {
+/** Single-series line chart with crosshair + readout (one axis, no legend). */
+function LineChart({ title, points }: { title: string; points: { key: string; value: number; tip: string; axis: string }[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  const totals = rows.map(r => r.call + r.form_submit);
-  const max = Math.max(1, ...totals);
-  const label = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  const h = hover != null ? rows[hover] : null;
-
+  const n = points.length;
+  const max = Math.max(1, ...points.map(p => p.value));
+  const x = (i: number) => (n <= 1 ? 50 : (i / (n - 1)) * 100);
+  const y = (v: number) => 100 - (v / max) * 92;
+  const line = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.value)}`).join(" ");
+  const area = n ? `${line} L${x(n - 1)},100 L${x(0)},100 Z` : "";
+  const pick = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setHover(Math.max(0, Math.min(n - 1, Math.round(((e.clientX - r.left) / r.width) * (n - 1)))));
+  };
+  const h = hover != null ? points[hover] : null;
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4">
       <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h3 className="text-sm font-semibold text-gray-900">Calls + form leads per day</h3>
-        <p className="min-h-[1.25rem] text-xs text-gray-500" aria-live="polite">
-          {h ? `${label(h.day)}: ${h.call} call tap${h.call === 1 ? "" : "s"}, ${h.form_submit} form lead${h.form_submit === 1 ? "" : "s"}` : `Peak ${max}`}
+        <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+        <p className="min-h-[1.25rem] text-right text-xs text-gray-500" aria-live="polite">{h ? h.tip : `Peak ${fmtNum(max)}`}</p>
+      </div>
+      <div className="relative h-44 touch-none" onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHover(null)}>
+        {[8, 54].map(top => <div key={top} className="absolute inset-x-0 border-t border-gray-100" style={{ top: `${top}%` }} />)}
+        <div className="absolute inset-x-0 bottom-0 border-t border-gray-200" />
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+          <path d={area} fill="rgb(220 38 38 / 0.07)" />
+          <path d={line} fill="none" stroke="rgb(220 38 38)" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+          {hover != null && <line x1={x(hover)} x2={x(hover)} y1={0} y2={100} stroke="rgb(156 163 175)" strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />}
+        </svg>
+        {h && hover != null && (
+          <div className="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-red-600 shadow"
+            style={{ left: `${x(hover)}%`, top: `${y(h.value)}%` }} />
+        )}
+      </div>
+      <div className="mt-2 flex justify-between text-[11px] text-gray-400">
+        <span>{n > 0 && points[0].axis}</span><span>{n > 0 && points[n - 1].axis}</span>
+      </div>
+      <table className="sr-only">
+        <caption>{title}</caption>
+        <tbody>{points.map(p => <tr key={p.key}><td>{p.tip}</td></tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Single-series bar chart with per-bar hover readout. */
+function BarChart({ title, bars, ticks, color = "bg-red-600", hoverColor = "bg-red-700", note }: {
+  title: string; bars: { key: string; value: number; tip: string }[]; ticks: { at: number; label: string }[];
+  color?: string; hoverColor?: string; note?: string;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(1, ...bars.map(b => b.value));
+  const n = bars.length;
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+        <p className="min-h-[1.25rem] text-right text-xs text-gray-500" aria-live="polite">
+          {hover != null ? bars[hover].tip : note ?? `Peak ${fmtNum(max)}`}
         </p>
       </div>
-      <div className="relative h-40">
-        {/* recessive gridlines */}
-        {[0.5, 1].map(f => (
-          <div key={f} className="absolute inset-x-0 border-t border-gray-100" style={{ bottom: `${f * 100}%` }} />
-        ))}
+      <div className="relative h-36">
+        {[0.5, 1].map(f => <div key={f} className="absolute inset-x-0 border-t border-gray-100" style={{ bottom: `${f * 100}%` }} />)}
         <div className="absolute inset-0 flex items-end gap-[2px]" onMouseLeave={() => setHover(null)}>
-          {rows.map((r, i) => (
-            <div key={r.day} className="flex h-full flex-1 items-end" onMouseEnter={() => setHover(i)}
-              title={`${label(r.day)}: ${r.call} calls, ${r.form_submit} forms`}>
-              <div
-                className={`w-full rounded-t-[4px] ${hover === i ? "bg-red-700" : "bg-red-600"}`}
-                style={{ height: totals[i] ? `${(totals[i] / max) * 100}%` : 0, minHeight: totals[i] ? 3 : 0 }}
-              />
+          {bars.map((b, i) => (
+            <div key={b.key} className="flex h-full flex-1 items-end" onMouseEnter={() => setHover(i)} onPointerDown={() => setHover(i)} title={b.tip}>
+              <div className={`w-full rounded-t-[4px] ${hover === i ? hoverColor : color}`}
+                style={{ height: b.value ? `${(b.value / max) * 100}%` : 0, minHeight: b.value ? 3 : 0 }} />
             </div>
           ))}
         </div>
       </div>
-      <div className="mt-2 flex justify-between text-[11px] text-gray-400">
-        <span>{rows[0] && label(rows[0].day)}</span>
-        <span>{rows.length > 0 && label(rows[rows.length - 1].day)}</span>
+      <div className="relative mt-2 h-4 text-[11px] text-gray-400">
+        {ticks.map(t => (
+          <span key={t.at} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${((t.at + 0.5) / n) * 100}%` }}>{t.label}</span>
+        ))}
+      </div>
+      <table className="sr-only"><caption>{title}</caption><tbody>{bars.map(b => <tr key={b.key}><td>{b.tip}</td></tr>)}</tbody></table>
+    </div>
+  );
+}
+
+const FEED_META: Record<LiveItem["k"], { icon: typeof Phone; text: (i: LiveItem) => string; hot?: boolean }> = {
+  pv: { icon: Eye, text: i => `Viewed ${pageLabel(i.p)}` },
+  call: { icon: Phone, text: i => `Tapped Call on ${pageLabel(i.p)}`, hot: true },
+  form: { icon: Inbox, text: i => `Submitted ${i.l || "a form"}`, hot: true },
+  cta: { icon: ArrowRight, text: i => `Clicked “${i.l || "quote button"}”` },
+  email: { icon: Mail, text: () => "Clicked the email link" },
+  dir: { icon: MapPin, text: () => "Opened directions" },
+  en: { icon: Eye, text: i => `Read ${pageLabel(i.p)}` },
+};
+
+function LivePanel({ data }: { data: LiveData | null }) {
+  return (
+    <div className="grid gap-3 lg:grid-cols-3">
+      <div className="rounded-xl border border-gray-200 bg-white p-4">
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+          <span className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-60" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          </span>
+          On the site now
+        </div>
+        <div className="mt-1 text-4xl font-bold tracking-tight text-gray-900">{data ? fmtNum(data.activeNow) : "—"}</div>
+        <p className="text-xs text-gray-500">{data ? `${fmtNum(data.last30)} in the last 30 minutes` : "Loading…"} · updates every 15s</p>
+        {data && data.last30 > 0 && (
+          <div className="mt-3 space-y-3 border-t border-gray-100 pt-3 text-sm">
+            {data.pages.length > 0 && (
+              <div>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400">Viewing</p>
+                <ul className="space-y-1">
+                  {data.pages.slice(0, 4).map(r => (
+                    <li key={r.label} className="flex justify-between gap-3"><span className="truncate text-gray-700">{pageLabel(r.label)}</span><span className="font-semibold tabular-nums">{r.count}</span></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {data.cities.length > 0 && (
+              <div>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400">From</p>
+                <p className="text-gray-700">{data.cities.slice(0, 4).map(c => `${c.label} (${c.count})`).join(" · ")}</p>
+              </div>
+            )}
+            {data.channels.length > 0 && (
+              <div>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400">Came from</p>
+                <p className="text-gray-700">{data.channels.map(c => `${c.label} (${c.count})`).join(" · ")}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-gray-200 bg-white p-4 lg:col-span-2">
+        <h3 className="mb-3 text-sm font-semibold text-gray-900">Live activity <span className="font-normal text-gray-400">· last 30 minutes</span></h3>
+        {!data ? <Loader2 className="h-5 w-5 animate-spin text-gray-300" /> : data.feed.length === 0 ? (
+          <p className="py-6 text-center text-sm text-gray-400">No one on the site right now. Activity appears here as it happens.</p>
+        ) : (
+          <ul className="max-h-[300px] divide-y divide-gray-100 overflow-y-auto pr-1">
+            {data.feed.map((i, n) => {
+              const meta = FEED_META[i.k];
+              return (
+                <li key={`${i.t}-${n}`} className={`flex items-start gap-3 py-2 ${meta.hot ? "-mx-2 rounded-lg bg-red-50 px-2" : ""}`}>
+                  <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${meta.hot ? "bg-red-600 text-white" : "bg-gray-100 text-gray-500"}`}>
+                    <meta.icon className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-gray-900">{meta.text(i)}</p>
+                    <p className="truncate text-xs text-gray-500">
+                      {[i.who ? `Visitor ${i.who}` : "", i.city, i.nv ? "first visit" : "", i.ch ? `from ${i.ch}` : ""].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-[11px] text-gray-400">{timeAgo(new Date(i.t).toISOString())}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </div>
   );
 }
 
-function ActivityView({ token, onAuthError }: { token: string; onAuthError: () => void }) {
+const RANGES = [{ days: 1, label: "Today" }, { days: 7, label: "7 days" }, { days: 30, label: "30 days" }, { days: 90, label: "90 days" }];
+
+function AnalyticsView({ token, onAuthError }: { token: string; onAuthError: () => void }) {
   const [days, setDays] = useState(30);
-  const [data, setData] = useState<ActivitySummary | null>(null);
+  const [data, setData] = useState<TrafficSummary | null>(null);
+  const [liveData, setLiveData] = useState<LiveData | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [countMe, setCountMe] = useState(() => !isTrackingDisabledOnThisDevice());
+
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    try {
+      setData(await api<TrafficSummary>(token, "analytics", { params: { days: String(days) } }));
+      setError("");
+    } catch (e) {
+      if (e instanceof AuthError) onAuthError();
+      else setError(e instanceof Error ? e.message : "Couldn't load analytics");
+    } finally {
+      setLoading(false);
+    }
+  }, [token, days, onAuthError]);
+
+  useEffect(() => {
+    setData(null);
+    load();
+    const id = window.setInterval(() => { if (document.visibilityState === "visible") load(true); }, days === 1 ? 60_000 : 300_000);
+    return () => window.clearInterval(id);
+  }, [load, days]);
 
   useEffect(() => {
     let live = true;
-    setError("");
-    api<ActivitySummary>(token, "stats", { params: { days: String(days) } })
-      .then(d => { if (live) setData(d); })
-      .catch(e => { if (e instanceof AuthError) onAuthError(); else if (live) setError(e.message); });
-    return () => { live = false; };
-  }, [token, days, onAuthError]);
+    const tick = () => api<LiveData>(token, "live")
+      .then(d => { if (live) setLiveData(d); })
+      .catch(e => { if (e instanceof AuthError) onAuthError(); });
+    tick();
+    const id = window.setInterval(() => { if (document.visibilityState === "visible") tick(); }, 15_000);
+    return () => { live = false; window.clearInterval(id); };
+  }, [token, onAuthError]);
 
-  if (error) return <p className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>;
-  if (!data) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>;
+  const t = data?.totals;
+  const p = data?.previous;
+  // Charts start on the day tracking began, not weeks of empty zeros.
+  const chartDays = data ? data.byDay.filter(d => d.day >= data.trackingSince) : [];
+  const peakCallHour = data ? data.callHours.indexOf(Math.max(...data.callHours)) : -1;
+  const callsByHourNote = data && t && t.calls > 0
+    ? `Most call taps ${hourLabel(peakCallHour)}–${hourLabel((peakCallHour + 1) % 24)} · ${fmtPct(t.callsAfterHours / t.calls)} after hours`
+    : undefined;
 
-  const t = data.totals;
-  const callsTotal = data.businessHours.open + data.businessHours.afterHours;
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-gray-500">What visitors did on the website.</p>
-        <div className="flex rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Date range">
-          {[7, 30, 90].map(d => (
-            <button key={d} onClick={() => setDays(d)} aria-pressed={days === d}
-              className={`rounded-md px-3 py-1 text-xs font-semibold ${days === d ? "bg-gray-900 text-white" : "text-gray-600 hover:text-gray-900"}`}>
-              {d} days
-            </button>
-          ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-gray-500">Built-in website analytics · {data ? `updated ${timeAgo(data.generatedAt)}` : "loading…"}</p>
+        <div className="flex items-center gap-2">
+          <button onClick={() => load()} disabled={loading} title="Refresh"
+            className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-40">
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </button>
+          <div className="flex rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Date range">
+            {RANGES.map(r => (
+              <button key={r.days} onClick={() => setDays(r.days)} aria-pressed={days === r.days}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold sm:px-3 ${days === r.days ? "bg-gray-900 text-white" : "text-gray-600 hover:text-gray-900"}`}>
+                {r.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat icon={Phone} label="Call taps" value={t.call} sub={callsTotal ? `${Math.round((data.businessHours.afterHours / callsTotal) * 100)}% after hours` : "Taps on the phone number"} />
-        <Stat icon={Inbox} label="Form leads" value={t.form_submit} sub="Saved to the pipeline" />
-        <Stat icon={ArrowRight} label="Quote button clicks" value={t.cta} sub="Free analysis, assessments…" />
-        <Stat icon={Mail} label="Email + directions" value={t.email + t.directions} sub={`${t.email} email · ${t.directions} maps`} />
-      </div>
+      <LivePanel data={liveData} />
 
-      <DailyChart rows={data.byDay} />
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {error} <button onClick={() => load()} className="ml-2 font-semibold underline">Try again</button>
+        </div>
+      )}
 
-      <div className="grid gap-3 lg:grid-cols-2">
-        <RankList title="Pages that drive calls" rows={data.topCallPages} empty="No call taps yet." />
-        <RankList title="Where people tap Call" rows={data.callLocations} empty="No call taps yet." />
-        <RankList title="Form leads by form" rows={data.formsByName} empty="No form leads yet." />
-        <RankList title="Most-clicked quote buttons" rows={data.topCtas} empty="No button clicks yet." />
-      </div>
+      {!data || !t || !p ? (!error && <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>) : (
+        <>
+          <div>
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-500">Calls &amp; leads</h2>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat icon={Phone} label="Call taps" value={fmtNum(t.calls)} sub={vsPrevious(t.calls, p.calls, days)} />
+              <Stat icon={Inbox} label="Form leads" value={fmtNum(t.forms)} sub={vsPrevious(t.forms, p.forms, days)} />
+              <Stat icon={MousePointerClick} label="Quote button clicks" value={fmtNum(t.ctas)} sub={vsPrevious(t.ctas, p.ctas, days)} />
+              <Stat icon={Target} label="Visits that called or wrote" value={fmtPct(t.conversionRate)} sub={`${fmtNum(t.emails)} email · ${fmtNum(t.directions)} directions clicks`} />
+            </div>
+          </div>
 
-      <p className="text-xs text-gray-400">
-        Call taps count taps on the phone number, not completed calls. Website traffic is in Google Analytics.
-      </p>
+          <div>
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-500">Visitors</h2>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat icon={Users} label="Visitors" value={fmtNum(t.visitors)} sub={`${fmtNum(t.newVisitors)} new · ${vsPrevious(t.visitors, p.visitors, days)}`} />
+              <Stat icon={Activity} label="Visits" value={fmtNum(t.sessions)} sub={vsPrevious(t.sessions, p.sessions, days)} />
+              <Stat icon={Eye} label="Page views" value={fmtNum(t.pageviews)} sub={`${t.pagesPerSession.toFixed(1)} pages per visit`} />
+              <Stat icon={Timer} label="Engaged visits" value={fmtPct(t.engagedRate)} sub={`Avg. visit ${fmtDuration(t.avgSessionSec)}`} />
+            </div>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            {days === 1 ? (
+              <BarChart title="Visits by hour today" color="bg-gray-800" hoverColor="bg-gray-950"
+                bars={data.hours.map((v, h) => ({ key: String(h), value: v, tip: `${hourLabel(h)}–${hourLabel((h + 1) % 24)}: ${fmtNum(v)} visit${v === 1 ? "" : "s"}` }))}
+                ticks={[0, 6, 12, 18].map(h => ({ at: h, label: hourLabel(h) }))} />
+            ) : (
+              <LineChart title="Visitors per day"
+                points={chartDays.map(d => ({ key: d.day, value: d.visitors, axis: dayLabel(d.day), tip: `${dayLabel(d.day)}: ${fmtNum(d.visitors)} visitor${d.visitors === 1 ? "" : "s"}, ${fmtNum(d.pageviews)} page views` }))} />
+            )}
+            {days === 1 ? (
+              <BarChart title="Call taps by hour today" note={callsByHourNote}
+                bars={data.callHours.map((v, h) => ({ key: String(h), value: v, tip: `${hourLabel(h)}–${hourLabel((h + 1) % 24)}: ${fmtNum(v)} call tap${v === 1 ? "" : "s"}` }))}
+                ticks={[0, 6, 12, 18].map(h => ({ at: h, label: hourLabel(h) }))} />
+            ) : (
+              <BarChart title="Call taps + form leads per day"
+                bars={chartDays.map(d => ({ key: d.day, value: d.calls + d.forms, tip: `${dayLabel(d.day)}: ${d.calls} call tap${d.calls === 1 ? "" : "s"}, ${d.forms} form lead${d.forms === 1 ? "" : "s"}` }))}
+                ticks={[...new Set([0, chartDays.length - 1])].map(i => ({ at: i, label: dayLabel(chartDays[i].day) }))} />
+            )}
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-white">
+            <div className="px-4 pb-2 pt-4">
+              <h3 className="text-sm font-semibold text-gray-900">Where visits, calls and leads come from</h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="border-y border-gray-100 bg-gray-50 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th className="px-4 py-2">Source</th>
+                    <th className="px-3 py-2 text-right">Visits</th>
+                    <th className="px-3 py-2 text-right">Engaged</th>
+                    <th className="px-3 py-2 text-right">Call taps</th>
+                    <th className="px-3 py-2 text-right">Form leads</th>
+                    <th className="px-3 py-2 text-right">Quote clicks</th>
+                    <th className="px-4 py-2 text-right">Called / wrote</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {data.channels.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-400">No visits yet.</td></tr>}
+                  {data.channels.map(c => (
+                    <tr key={c.label}>
+                      <td className="px-4 py-2.5">
+                        <p className="font-medium text-gray-900">{c.label}</p>
+                        {CHANNEL_HINT[c.label] && <p className="text-xs text-gray-400">{CHANNEL_HINT[c.label]}</p>}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(c.sessions)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-gray-600">{c.sessions ? fmtPct(c.engagedRate) : "—"}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmtNum(c.calls)}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmtNum(c.forms)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(c.ctas)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-gray-600">{c.sessions ? fmtPct(c.convRate) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="rounded-xl border border-gray-200 bg-white lg:col-span-2">
+              <h3 className="px-4 pb-2 pt-4 text-sm font-semibold text-gray-900">Pages</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[560px] text-sm">
+                  <thead className="border-y border-gray-100 bg-gray-50 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th className="px-4 py-2">Page</th>
+                      <th className="px-3 py-2 text-right">Views</th>
+                      <th className="px-3 py-2 text-right">Avg. time</th>
+                      <th className="px-4 py-2 text-right">Avg. scrolled</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {data.pages.length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-center text-gray-400">No page views yet.</td></tr>}
+                    {data.pages.map(pg => (
+                      <tr key={pg.label}>
+                        <td className="max-w-[360px] px-4 py-2.5">
+                          <p className="truncate font-medium text-gray-900">{pageLabel(pg.label)}</p>
+                          {pg.title && <p className="truncate text-xs text-gray-400">{pg.title}</p>}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{fmtNum(pg.views)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-gray-600">{fmtDuration(pg.avgSec)}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-gray-600">{pg.avgScroll ? `${Math.round(pg.avgScroll)}%` : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <RankList title="Pages people land on first" rows={data.landing.map(l => ({ label: `${pageLabel(l.label)}${l.conv ? ` · ${l.conv} called/wrote` : ""}`, count: l.sessions }))} empty="No visits yet." />
+            <RankList title="Pages where people tap Call" rows={data.callPages.map(r => ({ ...r, label: pageLabel(r.label) }))} empty="No call taps yet." />
+            <RankList title="Where on the page they tap Call" rows={data.callLocations} empty="No call taps yet." />
+            <RankList title="Quote buttons clicked" rows={data.ctas} empty="No quote button clicks yet." />
+            <RankList title="Forms submitted" rows={data.forms} empty="No form leads yet." />
+            <RankList title="Websites & sources that sent visitors" rows={data.sources} empty="No visits yet." />
+            {data.campaigns.length > 0 && <RankList title="Campaigns (UTM tagged links)" rows={data.campaigns} empty="" />}
+            <RankList title="Visitor cities" rows={data.cities} empty="No visitors yet." />
+            <RankList title="Devices" rows={data.devices.map(d => ({ ...d, label: titleCase(d.label) }))} empty="No visitors yet." />
+            <RankList title="Browsers" rows={data.browsers} empty="No visitors yet." />
+            <RankList title="Operating systems" rows={data.os} empty="No visitors yet." />
+            {days !== 1 && (
+              <BarChart title="Busiest hours (visits)" color="bg-gray-800" hoverColor="bg-gray-950" note={callsByHourNote}
+                bars={data.hours.map((v, h) => ({ key: String(h), value: v, tip: `${hourLabel(h)}–${hourLabel((h + 1) % 24)}: ${fmtNum(v)} visit${v === 1 ? "" : "s"}, ${data.callHours[h]} call tap${data.callHours[h] === 1 ? "" : "s"}` }))}
+                ticks={[0, 6, 12, 18].map(h => ({ at: h, label: hourLabel(h) }))} />
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
+            <p>
+              Counting since {dayLabel(data.trackingSince)} · anonymous, no cookies · bots filtered out · Houston time.
+              Call taps are taps on the phone number, not completed calls.
+            </p>
+            <label className="flex shrink-0 cursor-pointer items-center gap-2 font-medium text-gray-700">
+              <input type="checkbox" className="h-4 w-4 accent-gray-900" checked={countMe}
+                onChange={e => { setCountMe(e.target.checked); setTrackingDisabledOnThisDevice(!e.target.checked); }} />
+              Count my own visits on this device
+            </label>
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
 /* ─── App shell ────────────────────────────────────────────────────── */
 
-type Tab = "pipeline" | "leads" | "activity";
+type Tab = "pipeline" | "leads" | "analytics";
 
 function AdminApp({ token, onSignOut }: { token: string; onSignOut: () => void }) {
   const [tab, setTab] = useState<Tab>("pipeline");
@@ -927,7 +1288,7 @@ function AdminApp({ token, onSignOut }: { token: string; onSignOut: () => void }
   const tabs: { id: Tab; label: string; icon: typeof List }[] = [
     { id: "pipeline", label: "Pipeline", icon: KanbanSquare },
     { id: "leads", label: "Leads", icon: List },
-    { id: "activity", label: "Activity", icon: Activity },
+    { id: "analytics", label: "Analytics", icon: BarChart3 },
   ];
 
   return (
@@ -951,7 +1312,7 @@ function AdminApp({ token, onSignOut }: { token: string; onSignOut: () => void }
             <LogOut className="h-4 w-4" />
           </button>
         </div>
-        <nav className="mx-auto flex max-w-[1600px] gap-1 px-4 sm:px-6" aria-label="Admin sections">
+        <nav className="mx-auto flex max-w-[1600px] gap-1 overflow-x-auto whitespace-nowrap px-4 sm:px-6" aria-label="Admin sections">
           {tabs.map(t => (
             <button key={t.id} onClick={() => setTab(t.id)} aria-current={tab === t.id ? "page" : undefined}
               className={`flex items-center gap-1.5 border-b-2 px-3 pb-2.5 pt-1 text-sm font-semibold transition-colors ${
@@ -964,7 +1325,7 @@ function AdminApp({ token, onSignOut }: { token: string; onSignOut: () => void }
       </header>
 
       <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6">
-        {tab !== "activity" && (
+        {(tab === "pipeline" || tab === "leads") && (
           <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
             <Stat icon={Inbox} label="New — call back" value={newCount} alert={newCount > 0} sub="Not contacted yet" />
             <Stat icon={Clock} label="Follow-ups due" value={due} alert={due > 0} sub="Today or overdue" />
@@ -977,14 +1338,14 @@ function AdminApp({ token, onSignOut }: { token: string; onSignOut: () => void }
           </div>
         )}
 
-        {error && tab !== "activity" && (
+        {error && (tab === "pipeline" || tab === "leads") && (
           <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
             {error} <button onClick={() => load()} className="ml-2 font-semibold underline">Try again</button>
           </div>
         )}
 
-        {tab === "activity" ? (
-          <ActivityView token={token} onAuthError={onSignOut} />
+        {tab === "analytics" ? (
+          <AnalyticsView token={token} onAuthError={onSignOut} />
         ) : leads === null ? (
           <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>
         ) : leads.length === 0 ? (
@@ -1026,6 +1387,19 @@ export default function AdminDashboard() {
     document.title = "Lead Manager | Texas Total Security";
     return () => { meta.remove(); };
   }, []);
+
+  // The first time someone signs in on a device, stop counting that device's
+  // visits so the owner's own browsing doesn't inflate the numbers.
+  // (Can be switched back on at the bottom of the Analytics tab.)
+  useEffect(() => {
+    if (!token) return;
+    try {
+      if (!localStorage.getItem("tts_notrack_set")) {
+        setTrackingDisabledOnThisDevice(true);
+        localStorage.setItem("tts_notrack_set", "1");
+      }
+    } catch { /* ignore */ }
+  }, [token]);
 
   const signOut = useCallback(() => {
     sessionStorage.removeItem(TOKEN_KEY);

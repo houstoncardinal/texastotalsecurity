@@ -57,6 +57,20 @@ export interface Lead {
   followUpOn: string;            // YYYY-MM-DD, "" if none
   notes: LeadNote[];
   stageHistory: StageChange[];
+  /** How this person found the site (from the built-in tracker). */
+  attribution?: LeadAttribution;
+}
+
+export interface LeadAttribution {
+  channel: string;        // this visit, e.g. "Organic Search"
+  source: string;         // e.g. "google", "nextdoor.com"
+  campaign: string;
+  landingPage: string;
+  pages: string[];        // pages viewed this visit, in order
+  firstChannel: string;   // very first visit
+  firstSource: string;
+  firstSeen: string;      // ISO
+  visits: number;         // number of visits including this one
 }
 
 const MAX_FIELDS = 60;
@@ -220,133 +234,6 @@ export async function listLeads(kv: KV): Promise<Lead[]> {
     for (const r of batch) if (r?.data) leads.push(r.data);
   }
   return leads.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-/* ─── Click / conversion events ─────────────────────────────────────── */
-
-export const EVENT_TYPES = ["call", "email", "directions", "cta", "form_submit"] as const;
-export type EventType = (typeof EVENT_TYPES)[number];
-
-export interface TrackedEvent {
-  at: string;
-  type: EventType;
-  label: string;
-  location: string;
-  path: string;
-}
-
-/** YYYY-MM-DD in Houston time. */
-export const houstonDay = (d: Date) =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(d);
-
-export const eventsKey = (day: string) => `events/${day}`;
-
-export function sanitizeEvent(body: unknown, now: Date): TrackedEvent | null {
-  if (!body || typeof body !== "object") return null;
-  const b = body as Record<string, unknown>;
-  const type = clean(b.type, 20) as EventType;
-  // form_submit is only recorded server-side when a lead is actually saved.
-  if (!EVENT_TYPES.includes(type) || type === "form_submit") return null;
-  return {
-    at: now.toISOString(),
-    type,
-    label: clean(b.label, 120),
-    location: clean(b.location, 100),
-    path: clean(b.path, 200),
-  };
-}
-
-const MAX_EVENTS_PER_DAY = 5000;
-
-/** Append an event to its day's list, retrying on concurrent writes. */
-export async function appendEvent(kv: KV, ev: TrackedEvent): Promise<boolean> {
-  const key = eventsKey(houstonDay(new Date(ev.at)));
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const existing = await kv.get<{ events: TrackedEvent[] }>(key);
-    const events = existing?.data?.events ?? [];
-    if (events.length >= MAX_EVENTS_PER_DAY) return false;
-    const ok = await kv.set(
-      key,
-      { events: [...events, ev] },
-      existing ? (existing.etag ? { onlyIfMatch: existing.etag } : {}) : { onlyIfNew: true },
-    );
-    if (ok) return true;
-  }
-  return false;
-}
-
-export interface ActivitySummary {
-  days: number;
-  totals: Record<EventType, number>;
-  byDay: { day: string; call: number; form_submit: number; other: number }[];
-  topCallPages: { label: string; count: number }[];
-  callLocations: { label: string; count: number }[];
-  topCtas: { label: string; count: number }[];
-  formsByName: { label: string; count: number }[];
-  businessHours: { open: number; afterHours: number };
-}
-
-const top = (m: Map<string, number>, n = 8) =>
-  [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([label, count]) => ({ label, count }));
-
-const bump = (m: Map<string, number>, k: string) => m.set(k || "(unknown)", (m.get(k || "(unknown)") ?? 0) + 1);
-
-function isHoustonBusinessHours(iso: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago", weekday: "short", hour: "numeric", hourCycle: "h23",
-  }).formatToParts(new Date(iso));
-  const day = parts.find(p => p.type === "weekday")?.value ?? "";
-  const hour = Number(parts.find(p => p.type === "hour")?.value ?? -1);
-  if (["Mon", "Tue", "Wed", "Thu", "Fri"].includes(day)) return hour >= 8 && hour < 18;
-  if (day === "Sat") return hour >= 8 && hour < 14;
-  return false;
-}
-
-export async function summarizeActivity(kv: KV, days: number, now: Date): Promise<ActivitySummary> {
-  const dayList: string[] = [];
-  for (let i = days - 1; i >= 0; i--) dayList.push(houstonDay(new Date(now.getTime() - i * 86_400_000)));
-  const unique = [...new Set(dayList)];
-  const results = await Promise.all(unique.map(d => kv.get<{ events: TrackedEvent[] }>(eventsKey(d))));
-
-  const totals = Object.fromEntries(EVENT_TYPES.map(t => [t, 0])) as Record<EventType, number>;
-  const callPages = new Map<string, number>();
-  const callLocs = new Map<string, number>();
-  const ctas = new Map<string, number>();
-  const forms = new Map<string, number>();
-  const hours = { open: 0, afterHours: 0 };
-
-  const byDay = unique.map((day, i) => {
-    const row = { day, call: 0, form_submit: 0, other: 0 };
-    for (const ev of results[i]?.data?.events ?? []) {
-      totals[ev.type] = (totals[ev.type] ?? 0) + 1;
-      if (ev.type === "call") {
-        row.call++;
-        bump(callPages, ev.path);
-        bump(callLocs, ev.location);
-        if (isHoustonBusinessHours(ev.at)) hours.open++; else hours.afterHours++;
-      } else if (ev.type === "form_submit") {
-        row.form_submit++;
-        bump(forms, ev.label);
-      } else {
-        row.other++;
-        if (ev.type === "cta") bump(ctas, ev.label);
-      }
-    }
-    return row;
-  });
-
-  return {
-    days,
-    totals,
-    byDay,
-    topCallPages: top(callPages),
-    callLocations: top(callLocs),
-    topCtas: top(ctas),
-    formsByName: top(forms),
-    businessHours: hours,
-  };
 }
 
 /* ─── Admin auth ────────────────────────────────────────────────────── */
