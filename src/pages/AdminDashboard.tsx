@@ -119,30 +119,43 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 /* ─── PIN gate ─────────────────────────────────────────────────────── */
 
+const pinInputCls =
+  "w-full rounded-xl border border-gray-200 px-4 py-3 text-center text-2xl font-semibold tracking-[0.5em] text-gray-900 focus:border-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-900/5";
+
 function PinGate({ onUnlock }: { onUnlock: (token: string) => void }) {
+  // "loading" until we know whether a PIN exists; "setup" = first time or forgot PIN.
+  const [mode, setMode] = useState<"loading" | "login" | "setup">("loading");
+  const [canReset, setCanReset] = useState(true);
   const [pin, setPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [setupKey, setSetupKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (pin.length < 4 || busy) return;
+  useEffect(() => {
+    fetch(`${API}?action=status`)
+      .then(r => r.json())
+      .then(d => { setCanReset(!d.managedByEnv); setMode(d.setupRequired ? "setup" : "login"); })
+      .catch(() => setMode("login"));
+  }, []);
+
+  const post = async (action: string, body: unknown) => {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(`${API}?action=login`, {
+      const res = await fetch(`${API}?action=${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.token) {
         sessionStorage.setItem(TOKEN_KEY, data.token);
         onUnlock(data.token);
-      } else {
-        setError(data.error || "Couldn't sign in. Try again.");
-        setPin("");
+        return;
       }
+      if (data.setupRequired) setMode("setup");
+      setError(data.error || "Couldn't sign in. Try again.");
     } catch {
       setError("Can't reach the server. Check your connection.");
     } finally {
@@ -150,33 +163,82 @@ function PinGate({ onUnlock }: { onUnlock: (token: string) => void }) {
     }
   };
 
+  const login = async (e: FormEvent) => {
+    e.preventDefault();
+    if (pin.length < 4 || busy) return;
+    await post("login", { pin });
+    setPin("");
+  };
+
+  const setup = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (pin !== confirmPin) { setError("The two PINs don't match."); return; }
+    await post("setup", { setupKey, pin });
+  };
+
+  const switchMode = (m: "login" | "setup") => { setMode(m); setError(""); setPin(""); setConfirmPin(""); };
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm">
+      <div className="w-full max-w-sm rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm">
         <img src="/logo.png" alt="Texas Total Security" className="mx-auto h-16 w-16 object-contain" />
         <h1 className="mt-4 text-xl font-bold text-gray-900">Lead Manager</h1>
-        <p className="mt-1 text-sm text-gray-500">Enter your PIN to continue</p>
-        <input
-          autoFocus
-          type="password"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          maxLength={12}
-          value={pin}
-          onChange={e => setPin(e.target.value.replace(/\D/g, ""))}
-          aria-label="PIN"
-          className="mt-6 w-full rounded-xl border border-gray-200 px-4 py-3 text-center text-2xl font-semibold tracking-[0.5em] text-gray-900 focus:border-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-900/5"
-        />
-        {error && <p role="alert" className="mt-3 text-sm font-medium text-red-600">{error}</p>}
-        <button
-          type="submit"
-          disabled={pin.length < 4 || busy}
-          className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gray-900 py-3 text-sm font-semibold text-white transition-colors hover:bg-gray-800 disabled:opacity-40"
-        >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />} Unlock
-        </button>
+
+        {mode === "loading" && <Loader2 className="mx-auto mt-6 h-5 w-5 animate-spin text-gray-400" />}
+
+        {mode === "login" && (
+          <form onSubmit={login}>
+            <p className="mt-1 text-sm text-gray-500">Enter your PIN to continue</p>
+            <input
+              autoFocus type="password" inputMode="numeric" autoComplete="current-password" maxLength={12}
+              value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))}
+              aria-label="PIN" className={`mt-6 ${pinInputCls}`}
+            />
+            {error && <p role="alert" className="mt-3 text-sm font-medium text-red-600">{error}</p>}
+            <button type="submit" disabled={pin.length < 4 || busy}
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gray-900 py-3 text-sm font-semibold text-white transition-colors hover:bg-gray-800 disabled:opacity-40">
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />} Unlock
+            </button>
+            {canReset && (
+              <button type="button" onClick={() => switchMode("setup")} className="mt-3 text-xs text-gray-500 hover:text-gray-800">
+                Forgot PIN? Reset it with the setup key
+              </button>
+            )}
+          </form>
+        )}
+
+        {mode === "setup" && (
+          <form onSubmit={setup} className="text-left">
+            <p className="mt-1 text-center text-sm text-gray-500">Set your admin PIN using the setup key.</p>
+            <label className="mt-5 block">
+              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-gray-500">Setup key</span>
+              <input autoFocus value={setupKey} onChange={e => setSetupKey(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
+                autoComplete="off" autoCapitalize="characters" spellCheck={false} className={`${inputCls} font-mono uppercase`} />
+            </label>
+            <label className="mt-3 block">
+              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-gray-500">New PIN (4–12 digits)</span>
+              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={12}
+                value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} className={pinInputCls} />
+            </label>
+            <label className="mt-3 block">
+              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-gray-500">Confirm PIN</span>
+              <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={12}
+                value={confirmPin} onChange={e => setConfirmPin(e.target.value.replace(/\D/g, ""))} className={pinInputCls} />
+            </label>
+            {error && <p role="alert" className="mt-3 text-center text-sm font-medium text-red-600">{error}</p>}
+            <button type="submit" disabled={busy || !setupKey.trim() || pin.length < 4 || confirmPin.length < 4}
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gray-900 py-3 text-sm font-semibold text-white transition-colors hover:bg-gray-800 disabled:opacity-40">
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />} Save PIN & open
+            </button>
+            <button type="button" onClick={() => switchMode("login")} className="mt-3 block w-full text-center text-xs text-gray-500 hover:text-gray-800">
+              I already have a PIN
+            </button>
+          </form>
+        )}
+
         <Link to="/" className="mt-4 inline-block text-xs text-gray-400 hover:text-gray-600">← Back to website</Link>
-      </form>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,6 @@
 // PIN-protected admin API.
+//   GET  ?action=status                     -> { setupRequired, managedByEnv }
+//   POST ?action=setup   { setupKey, pin }  -> { token }   (first-time setup, or reset a forgotten PIN)
 //   POST ?action=login   { pin }            -> { token }
 //   GET  ?action=leads                      -> { leads }
 //   POST ?action=create  { fields }         -> { lead }
@@ -6,43 +8,77 @@
 //   POST ?action=delete  { id }             -> { ok }
 //   GET  ?action=stats&days=30              -> ActivitySummary
 //
-// The PIN lives ONLY in the Netlify environment variable ADMIN_PIN
-// (the GitHub repo is public, so it must never be in code).
+// Where the PIN comes from:
+//   1. Netlify env var ADMIN_PIN, if set (overrides everything), otherwise
+//   2. the PIN chosen on /admin with the setup key, stored hashed in Blobs.
+// The PIN itself is never in this repo (it's public).
 import {
-  allowedOrigin, applyPatch, clearFailedLogins, json, leadKey, listLeads, lockRemaining,
-  normalizeSubmission, recordFailedLogin, safeEqual, signToken, summarizeActivity, verifyToken,
-  type Lead, type LeadPatch,
+  allowedOrigin, applyPatch, AUTH_CONFIG_KEY, checkPin, clearFailedLogins, createAuthConfig,
+  isValidPin, isValidSetupKey, json, leadKey, listLeads, lockRemaining, normalizeSubmission,
+  recordFailedLogin, safeEqual, signToken, summarizeActivity, verifyToken,
+  type AuthConfig, type Lead, type LeadPatch,
 } from "../lib/crm.mts";
 import { crmStore } from "../lib/store.mts";
 
 declare const process: { env: Record<string, string | undefined> };
 
 export default async (req: Request, context: { ip?: string }) => {
-  const pin = process.env.ADMIN_PIN?.trim();
-  if (!pin) {
-    return json(503, { error: "Admin isn't set up yet: add the ADMIN_PIN environment variable in Netlify, then redeploy." });
-  }
   if (!allowedOrigin(req)) return json(403, { error: "Forbidden" });
 
-  const secret = `tts-admin:${pin}:${process.env.ADMIN_SESSION_SECRET ?? ""}`;
   const action = new URL(req.url).searchParams.get("action");
   const kv = crmStore();
   const nowMs = Date.now();
   const ip = context?.ip ?? req.headers.get("x-nf-client-connection-ip") ?? "unknown";
 
+  const envPin = process.env.ADMIN_PIN?.trim() || "";
+  const stored = envPin ? null : (await kv.get<AuthConfig>(AUTH_CONFIG_KEY))?.data ?? null;
+  const secret = envPin
+    ? `tts-admin:${envPin}:${process.env.ADMIN_SESSION_SECRET ?? ""}`
+    : stored ? `tts-admin:${stored.sessionSecret}` : "";
+  const pinMatches = async (attempt: string) =>
+    envPin ? safeEqual(attempt, envPin) : stored ? checkPin(stored, attempt) : false;
+
   const readBody = async () => {
     try { return await req.json(); } catch { return {}; }
   };
+  const lockedResponse = async () => {
+    const locked = await lockRemaining(kv, ip, nowMs);
+    return locked ? json(429, { error: `Too many attempts. Try again in ${Math.ceil(locked / 60000)} minutes.` }) : null;
+  };
+
+  /* ── Status (public): does the admin need first-time setup? ── */
+  if (action === "status") {
+    return json(200, { setupRequired: !secret, managedByEnv: !!envPin });
+  }
+
+  /* ── Setup / reset PIN with the setup key ── */
+  if (action === "setup") {
+    if (req.method !== "POST") return json(405, { error: "Method not allowed" });
+    if (envPin) return json(409, { error: "The PIN is set in Netlify (ADMIN_PIN), so it can't be changed here." });
+    const locked = await lockedResponse();
+    if (locked) return locked;
+    const { setupKey, pin } = await readBody();
+    if (!(await isValidSetupKey(setupKey))) {
+      const left = await recordFailedLogin(kv, ip, nowMs);
+      return json(401, {
+        error: left > 0 ? `That setup key isn't right. ${left} attempt${left === 1 ? "" : "s"} left.` : "Too many attempts. Try again in 15 minutes.",
+      });
+    }
+    if (!isValidPin(pin)) return json(400, { error: "PIN must be 4 to 12 digits." });
+    const config = await createAuthConfig(pin, new Date(nowMs));
+    await kv.set(AUTH_CONFIG_KEY, config);
+    await clearFailedLogins(kv, ip);
+    return json(200, { token: await signToken(`tts-admin:${config.sessionSecret}`, nowMs) });
+  }
 
   /* ── Login ── */
   if (action === "login") {
     if (req.method !== "POST") return json(405, { error: "Method not allowed" });
-    const locked = await lockRemaining(kv, ip, nowMs);
-    if (locked) {
-      return json(429, { error: `Too many attempts. Try again in ${Math.ceil(locked / 60000)} minutes.` });
-    }
+    if (!secret) return json(409, { error: "The admin needs first-time setup.", setupRequired: true });
+    const locked = await lockedResponse();
+    if (locked) return locked;
     const { pin: attempt } = await readBody();
-    if (typeof attempt === "string" && safeEqual(attempt.trim(), pin)) {
+    if (typeof attempt === "string" && attempt.trim() && (await pinMatches(attempt.trim()))) {
       await clearFailedLogins(kv, ip);
       return json(200, { token: await signToken(secret, nowMs) });
     }
@@ -56,7 +92,9 @@ export default async (req: Request, context: { ip?: string }) => {
 
   /* ── Everything else requires a valid session ── */
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!(await verifyToken(secret, token, nowMs))) return json(401, { error: "Session expired. Enter your PIN again." });
+  if (!secret || !(await verifyToken(secret, token, nowMs))) {
+    return json(401, { error: "Session expired. Enter your PIN again." });
+  }
 
   switch (action) {
     case "leads": {

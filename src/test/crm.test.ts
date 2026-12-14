@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   appendEvent, applyPatch, clearFailedLogins, listLeads, lockRemaining, normalizeSubmission,
   recordFailedLogin, sanitizeEvent, signToken, summarizeActivity, verifyToken, leadKey,
+  sha256Hex, normalizeSetupKey, isValidSetupKey, isValidPin, createAuthConfig, checkPin, SETUP_KEY_HASH,
   type KV, type Lead,
 } from "../../netlify/lib/crm.mts";
 
@@ -187,5 +188,36 @@ describe("listLeads", () => {
     const leads = await listLeads(kv);
     expect(leads).toHaveLength(30);
     expect(leads[0].name).toBe("Lead 29");
+  });
+});
+
+describe("PIN setup (no ADMIN_PIN env var)", () => {
+  it("accepts only the matching setup key, ignoring dashes and case", async () => {
+    const testKey = "ABCD-EFGH-JKLM-NPQR-STUV";
+    const hash = await sha256Hex(normalizeSetupKey(testKey));
+    expect(await isValidSetupKey(testKey, hash)).toBe(true);
+    expect(await isValidSetupKey("abcd efgh jklm npqr stuv", hash)).toBe(true);
+    expect(await isValidSetupKey("ABCD-EFGH-JKLM-NPQR-STUW", hash)).toBe(false);
+    expect(await isValidSetupKey("", hash)).toBe(false);
+    expect(await isValidSetupKey(undefined, hash)).toBe(false);
+    // The real key's hash is not the hash of an empty or trivial string.
+    expect(await isValidSetupKey("0000", SETUP_KEY_HASH)).toBe(false);
+  });
+
+  it("stores the PIN hashed and salted, and checks it", async () => {
+    const cfg = await createAuthConfig("4821", NOW);
+    expect(JSON.stringify(cfg)).not.toContain("4821");
+    expect(await checkPin(cfg, "4821")).toBe(true);
+    expect(await checkPin(cfg, "4822")).toBe(false);
+    const again = await createAuthConfig("4821", NOW);
+    expect(again.pinHash).not.toBe(cfg.pinHash);             // fresh salt
+    expect(again.sessionSecret).not.toBe(cfg.sessionSecret); // resetting signs out old sessions
+  });
+
+  it("only allows 4-12 digit PINs", () => {
+    expect(isValidPin("1234")).toBe(true);
+    expect(isValidPin("123")).toBe(false);
+    expect(isValidPin("12ab")).toBe(false);
+    expect(isValidPin("1234567890123")).toBe(false);
   });
 });

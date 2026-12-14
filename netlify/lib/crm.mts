@@ -364,6 +364,61 @@ export async function sha256Hex(s: string) {
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+/* ─── PIN storage (when ADMIN_PIN isn't set in Netlify) ─────────────
+ * The PIN is chosen on /admin using a one-time setup key and stored in
+ * Blobs as a salted PBKDF2 hash. Only the SHA-256 of the setup key is in
+ * this (public) repo: the key is 100 random bits, so it can't be guessed
+ * from the hash. The same key resets a forgotten PIN.
+ */
+export const SETUP_KEY_HASH = "c18547686b25e83ef6a101c19f6ecd0a917ef54971887654d9dbfc9bd56212d5";
+export const AUTH_CONFIG_KEY = "auth/config";
+const PBKDF2_ITERATIONS = 150_000;
+
+export interface AuthConfig {
+  pinHash: string;
+  salt: string;
+  iterations: number;
+  sessionSecret: string;
+  setAt: string;
+}
+
+const toHex = (buf: ArrayBuffer | Uint8Array) =>
+  [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+
+const randomHex = (bytes: number) => toHex(crypto.getRandomValues(new Uint8Array(bytes)));
+
+/** Setup keys are typed as XXXX-XXXX-…; ignore dashes, spaces and case. */
+export const normalizeSetupKey = (key: string) => key.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+export async function isValidSetupKey(key: unknown, expectedHash = SETUP_KEY_HASH) {
+  if (typeof key !== "string" || !key.trim()) return false;
+  return safeEqual(await sha256Hex(normalizeSetupKey(key)), expectedHash);
+}
+
+export const isValidPin = (pin: unknown): pin is string => typeof pin === "string" && /^\d{4,12}$/.test(pin);
+
+async function pbkdf2Hex(pin: string, saltHex: string, iterations: number) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const salt = new Uint8Array(saltHex.match(/../g)!.map(h => parseInt(h, 16)));
+  return toHex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256));
+}
+
+/** New PIN → new salt and new session secret (signs out every existing session). */
+export async function createAuthConfig(pin: string, now: Date): Promise<AuthConfig> {
+  const salt = randomHex(16);
+  return {
+    pinHash: await pbkdf2Hex(pin, salt, PBKDF2_ITERATIONS),
+    salt,
+    iterations: PBKDF2_ITERATIONS,
+    sessionSecret: randomHex(32),
+    setAt: now.toISOString(),
+  };
+}
+
+export async function checkPin(config: AuthConfig, attempt: string) {
+  return safeEqual(await pbkdf2Hex(attempt, config.salt, config.iterations), config.pinHash);
+}
+
 /** Length-independent constant-time string comparison. */
 export function safeEqual(a: string, b: string) {
   let diff = a.length ^ b.length;
